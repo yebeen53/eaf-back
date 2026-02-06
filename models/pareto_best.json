@@ -1,0 +1,17 @@
+{
+  "oxygen_len_p5":406.21569431,
+  "oxygen_bu_p5":491.267796045,
+  "small_lump":307.9966479265,
+  "oxygen_len_p8":128.0628138913,
+  "coal_stain_p8":266.4077982942,
+  "coal_gsk_p8":32.2164826343,
+  "precipitator_gun_p8":2160.0859464817,
+  "coal_stain_p5":160.4003835528,
+  "Briquette_HP1":1110.5979611955,
+  "len_tilting_width_p5":790.3136733542,
+  "pred_melting":36445.38671875,
+  "pred_refining":5859.4521484375,
+  "sum_pred":42304.8388671875,
+  "cluster_melt":0.0,
+  "cluster_ref":0.0
+}
