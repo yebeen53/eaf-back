@@ -3,7 +3,6 @@ from typing import Dict, List
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from app.model.aliases import apply_alias_values, build_alias_map
 from app.model.loader import get_controllable_features, get_features
 from app.model.predictor import predict
 
@@ -55,10 +54,7 @@ def controllable_features_api() -> FeaturesResponse:
 @router.post("", response_model=PredictResponse)
 def predict_api(data: PredictInput) -> PredictResponse:
     try:
-        feature_names = get_features()
-        alias_map = build_alias_map(feature_names)
-        features = apply_alias_values(data.features, alias_map)
-        y = predict(features)
+        y = predict(data.features)
         required = ["melting_wattage", "refining_wattage"]
         missing = [t for t in required if t not in y]
         if missing:

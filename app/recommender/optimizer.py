@@ -10,7 +10,6 @@ from typing import Dict, Tuple
 
 import optuna
 
-from app.model.aliases import align_alias_targets, apply_alias_values, build_alias_map
 from app.model.defaults import apply_scrap_defaults, is_scrap_feature
 from app.model.loader import get_controllable_features, get_features
 from app.model.predictor import predict
@@ -52,7 +51,6 @@ def _precomputed_file_path() -> Path:
 
 def _load_precomputed_no_fixed(
     feature_names: list[str],
-    alias_map: dict[str, list[str]],
 ) -> tuple[dict[str, float], int, dict[str, float]] | None:
     path = _precomputed_file_path()
     if not path.exists():
@@ -73,7 +71,7 @@ def _load_precomputed_no_fixed(
     if not isinstance(source, dict):
         return None
 
-    allowed = set(feature_names) | set(alias_map.keys()) | set(get_controllable_features())
+    allowed = set(feature_names) | set(get_controllable_features())
     setting: dict[str, float] = {}
     for key, value in source.items():
         if key not in allowed:
@@ -222,7 +220,6 @@ def _global_search_no_fixed(
     feature_names: list[str],
     objective_target: str,
     objective_mode: str,
-    alias_map: dict[str, list[str]],
 ) -> tuple[dict[str, float], float, int]:
     max_combos = int(os.getenv("MAX_GLOBAL_COMBINATIONS", "2000000"))
 
@@ -252,13 +249,7 @@ def _global_search_no_fixed(
     for combo in product(*grids):
         params = dict(anchor_input)
         for idx, key in enumerate(names):
-            value = combo[idx]
-            if key in alias_map:
-                params[key] = value
-                for target in alias_map[key]:
-                    params[target] = value
-            else:
-                params[key] = value
+            params[key] = combo[idx]
         params = apply_scrap_defaults(feature_names, params)
         pred = predict(params)
         if objective_mode == _PARETO_SUM_OBJECTIVE:
@@ -301,25 +292,18 @@ def _global_search_no_fixed(
 def _validate_inputs(
     base_input: Dict[str, float],
     search_space: Dict[str, SearchSpec],
-    alias_map: dict[str, list[str]] | None = None,
 ) -> None:
     model_features = {f for f in get_features() if not is_scrap_feature(f)}
-    alias_names = set(alias_map or {})
     space_keys = {k for k in search_space.keys() if not is_scrap_feature(k)}
 
-    unknown = [k for k in space_keys if k not in model_features and k not in alias_names]
+    unknown = [k for k in space_keys if k not in model_features]
     if unknown:
         raise ValueError(f"Unknown search_space params: {unknown}")
 
     controllable = set(get_controllable_features())
     if controllable:
         def _is_allowed(name: str) -> bool:
-            if name in controllable:
-                return True
-            if name in alias_names:
-                targets = alias_map.get(name, [])
-                return bool(targets) and all(t in controllable for t in targets)
-            return False
+            return name in controllable
 
         disallowed = [k for k in space_keys if not _is_allowed(k)]
         if disallowed:
@@ -328,15 +312,10 @@ def _validate_inputs(
                 f"Allowed: {sorted(controllable)}"
             )
 
-    alias_covered = set()
-    for alias in alias_names:
-        if alias in base_input or alias in space_keys:
-            alias_covered.update(alias_map.get(alias, []))
-
     missing = [
         f
         for f in model_features
-        if f not in base_input and f not in space_keys and f not in alias_covered
+        if f not in base_input and f not in space_keys
     ]
     if missing:
         raise ValueError(f"Missing base_input params: {missing}")
@@ -360,15 +339,12 @@ def optimize(
     n_jobs: int | None = None,
 ) -> Tuple[Dict[str, float], float, int]:
     feature_names = get_features()
-    alias_map = build_alias_map(feature_names)
-    active_aliases = {alias for alias in alias_map if alias in base_input or alias in search_space}
     objective_target = objective_target.strip()
     objective_mode = _PARETO_SUM_OBJECTIVE if objective_target == _PARETO_SUM_OBJECTIVE else (
         _LEXI_OBJECTIVE if objective_target == _LEXI_OBJECTIVE else "single"
     )
-    base_input = apply_alias_values(base_input, alias_map)
     base_input = apply_scrap_defaults(feature_names, base_input)
-    _validate_inputs(base_input, search_space, alias_map)
+    _validate_inputs(base_input, search_space)
 
     if n_trials <= 0:
         raise ValueError("n_trials must be > 0")
@@ -382,12 +358,11 @@ def optimize(
     cache_key = None
 
     if (not has_fixed) and _is_enabled("USE_PRECOMPUTED_NO_FIXED", "1"):
-        precomputed = _load_precomputed_no_fixed(feature_names, alias_map)
+        precomputed = _load_precomputed_no_fixed(feature_names)
         if precomputed is not None:
             precomputed_setting, precomputed_trials, precomputed_metrics = precomputed
             best_setting = dict(base_input)
             best_setting.update(precomputed_setting)
-            best_setting = apply_alias_values(best_setting, alias_map)
             best_setting = apply_scrap_defaults(feature_names, best_setting)
             if precomputed_metrics:
                 best_setting["__precomputed_melting_wattage"] = float(
@@ -414,7 +389,6 @@ def optimize(
                     if objective_target not in pred:
                         raise ValueError(f"Objective target not found in predictions: {objective_target}")
                     best_value = float(pred[objective_target])
-            best_setting = align_alias_targets(best_setting, alias_map, active_aliases)
             return best_setting, best_value, precomputed_trials
 
     if not has_fixed:
@@ -429,19 +403,14 @@ def optimize(
                     cached = persisted
         if cached is not None:
             cached_setting, cached_value, cached_trials = cached
-            cached_setting = align_alias_targets(dict(cached_setting), alias_map, active_aliases)
             return cached_setting, float(cached_value), int(cached_trials)
 
     # Non-fixed slider values should not bias optimization start.
     # We anchor non-fixed params to deterministic neutral values (range midpoint).
     anchor_input = dict(base_input)
-    alias_anchor_values: dict[str, float] = {}
     for name, spec in ordered_items:
         if spec.fixed:
-            if name in alias_map:
-                alias_anchor_values[name] = base_input[name]
-            else:
-                anchor_input[name] = base_input[name]
+            anchor_input[name] = base_input[name]
             continue
         midpoint = (spec.min + spec.max) / 2.0
         if spec.step is None:
@@ -450,36 +419,19 @@ def optimize(
             steps = round((midpoint - spec.min) / spec.step)
             neutral = spec.min + (steps * spec.step)
         value = max(spec.min, min(spec.max, neutral))
-        if name in alias_map:
-            alias_anchor_values[name] = value
-        else:
-            anchor_input[name] = value
-
-    for alias, value in alias_anchor_values.items():
-        for target in alias_map.get(alias, []):
-            anchor_input[target] = value
+        anchor_input[name] = value
 
     def _sample_params(trial: optuna.Trial) -> dict[str, float]:
         params = dict(anchor_input)
-        alias_values: dict[str, float] = {}
         for name, spec in ordered_items:
             if spec.fixed:
-                if name in alias_map:
-                    alias_values[name] = base_input[name]
-                else:
-                    params[name] = base_input[name]
+                params[name] = base_input[name]
                 continue
             if spec.step is None:
                 value = trial.suggest_float(name, spec.min, spec.max)
             else:
                 value = trial.suggest_float(name, spec.min, spec.max, step=spec.step)
-            if name in alias_map:
-                alias_values[name] = value
-            else:
-                params[name] = value
-        for alias, value in alias_values.items():
-            for target in alias_map.get(alias, []):
-                params[target] = value
+            params[name] = value
         params = apply_scrap_defaults(feature_names, params)
         return params
 
@@ -588,9 +540,7 @@ def optimize(
             feature_names=feature_names,
             objective_target=objective_target,
             objective_mode=objective_mode,
-            alias_map=alias_map,
         )
-        best_setting = align_alias_targets(best_setting, alias_map, active_aliases)
         if cache_key is not None:
             with _NO_FIXED_CACHE_LOCK:
                 _NO_FIXED_CACHE[cache_key] = (
@@ -612,5 +562,4 @@ def optimize(
         run_timeout=timeout_seconds,
         run_n_jobs=n_jobs,
     )
-    best_setting = align_alias_targets(best_setting, alias_map, active_aliases)
     return best_setting, best_value, num_trials
