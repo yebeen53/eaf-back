@@ -1,8 +1,11 @@
 from __future__ import annotations
 
-from typing import Iterable
+from typing import Iterable, Mapping
 
-_ALIAS_PREFIXES = ("coal_gsk", "coal_stain")
+DISALLOWED_ALIAS_KEYS = ("coal_gsk", "coal_stain")
+
+# Aliases are disabled to keep stage-specific features (e.g. p3/p5/p8) independent.
+_ALIAS_PREFIXES: tuple[str, ...] = ()
 
 
 def build_alias_map(feature_names: Iterable[str]) -> dict[str, list[str]]:
@@ -53,3 +56,7 @@ def align_alias_targets(
         for target in targets:
             expanded[target] = value
     return expanded
+
+
+def find_disallowed_aliases(payload: Mapping[str, object]) -> list[str]:
+    return [key for key in DISALLOWED_ALIAS_KEYS if key in payload]
