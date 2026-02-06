@@ -1,0 +1,14 @@
+{
+  "controllable_features": [
+    "oxygen_len_p5",
+    "oxygen_bu_p5",
+    "small_lump",
+    "oxygen_len_p8",
+    "coal_stain_p8",
+    "coal_gsk_p8",
+    "precipitator_gun_p8",
+    "coal_stain_p5",
+    "Briquette_HP1",
+    "len_tilting_width_p5"
+  ]
+}
