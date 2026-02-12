@@ -15,8 +15,22 @@ from app.routers.recommend import router as recommend_router
 
 app = FastAPI(title="EAF Backend")
 
+
+def _normalize_origin(origin: str) -> str:
+    trimmed = origin.strip()
+    if not trimmed:
+        return ""
+    if trimmed == "*":
+        return "*"
+    with_protocol = trimmed if "://" in trimmed else f"http://{trimmed}"
+    return with_protocol.rstrip("/")
+
+
 origins_env = os.getenv("FRONTEND_ORIGINS", "")
-allow_origins = [o.strip() for o in origins_env.split(",") if o.strip()] or ["*"]
+allow_origins = [_normalize_origin(o) for o in origins_env.split(",")]
+allow_origins = [o for o in allow_origins if o] or ["*"]
+if "*" in allow_origins:
+    allow_origins = ["*"]
 allow_credentials = False if allow_origins == ["*"] else True
 
 @app.get("/")

@@ -22,16 +22,16 @@ MODEL_FILES = {
 DEFAULT_TARGETS = ["melting_wattage", "refining_wattage"]
 DERIVED_TARGETS = {"wattage_tmp"}
 DEFAULT_CONTROLLABLE_FEATURES = [
-    "oxygen_len_p5",
-    "oxygen_bu_p5",
-    "small_lump",
     "oxygen_len_p8",
     "coal_stain_p8",
     "coal_gsk_p8",
     "precipitator_gun_p8",
+    "oxygen_len_p5",
+    "oxygen_bu_p5",
+    "small_lump",
     "coal_stain_p5",
+    "coal_gsk_p5",
     "Briquette_HP1",
-    "len_tilting_width_p5",
 ]
 
 def _extract_targets(obj):
