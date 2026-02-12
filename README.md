@@ -5,7 +5,7 @@
 ## 주요 기능
 - 헬스체크 엔드포인트
 - 학습된 모델을 사용하는 예측 API
-- 최적화로 consume_rate 최소값을 찾는 추천 API
+- 최적화로 wattage_tmp 최소값을 찾는 추천 API
 
 ## 요구 사항
 - Python 3.10+ (권장)
@@ -14,7 +14,7 @@
 ## 설치 및 실행
 1) 가상 환경 생성
 2) 의존성 설치
-3) `models/`에 모델 파일 배치 또는 `MODEL_PATH` 지정
+3) `models/`에 모델 파일 배치 또는 `MODEL_MELTING_PATH`/`MODEL_REFINING_PATH`/`MODEL_TOTAL_PATH` 지정
 4) API 실행
 
 예시(PowerShell):
@@ -26,7 +26,10 @@ python -m app.main
 ```
 
 ## 환경 변수
-- `MODEL_PATH`: 모델 파일 전체 경로. 기본값 `models/xgb_model_38_features.pkl`.
+- `MODEL_MELTING_PATH`: melting 모델 파일 경로. 기본값 `models/xgb_gmm_melting_wattage_tmp.pkl`.
+- `MODEL_REFINING_PATH`: refining 모델 파일 경로. 기본값 `models/xgb_gmm_refining_wattage_tmp.pkl`.
+- `MODEL_TOTAL_PATH` or `MODEL_WATTAGE_TMP_PATH`: 합계 모델 파일 경로. 기본값 `models/xgb_gmm_wattage_tmp.pkl`.
+- `MODEL_TARGETS`: 콤마 구분 타깃 목록. 기본값 `melting_wattage,refining_wattage,wattage_tmp`.
 - `MODEL_FEATURES`: 모델에 피처 정보가 없을 때 사용하는 콤마 구분 피처 목록.
 - `FRONTEND_ORIGINS`: CORS 허용 origin 목록(콤마 구분). 기본값 `*`.
 - `HOST`: Uvicorn 호스트, 기본값 `0.0.0.0`.
@@ -50,7 +53,9 @@ python -m app.main
   - 응답:
     ```json
     {
-      "consume_rate": 0.0
+      "melting_wattage": 0.0,
+      "refining_wattage": 0.0,
+      "wattage_tmp": 0.0
     }
     ```
 
@@ -63,14 +68,19 @@ python -m app.main
       "search_space": {
         "feature_name": { "min": 0, "max": 10, "step": 1, "fixed": false }
       },
-      "n_trials": 200
+      "n_trials": 200,
+      "objective_target": "wattage_tmp"
     }
     ```
   - 응답:
     ```json
     {
       "recommended_setting": {},
-      "consume_rate": 0.0,
+      "melting_wattage": 0.0,
+      "refining_wattage": 0.0,
+      "wattage_tmp": 0.0,
+      "objective_target": "wattage_tmp",
+      "objective_value": 0.0,
       "num_candidates": 0,
       "num_trials": 0
     }
