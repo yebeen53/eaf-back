@@ -1,5 +1,6 @@
 from typing import Dict
 import os
+import math
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict
@@ -23,6 +24,7 @@ class RecommendResponse(BaseModel):
     melting_wattage: float
     refining_wattage: float
     wattage_tmp: float
+    tot_result1: float | None = None
     objective_target: str
     objective_value: float
     num_candidates: int
@@ -34,6 +36,7 @@ class RecommendResponse(BaseModel):
                 "melting_wattage": 1000.0,
                 "refining_wattage": 500.0,
                 "wattage_tmp": 1500.0,
+                "tot_result1": 110.6,
                 "objective_target": "wattage_tmp",
                 "objective_value": 1500.0,
                 "num_candidates": 200,
@@ -41,6 +44,18 @@ class RecommendResponse(BaseModel):
             }
         }
     )
+
+
+def _finite_optional(value: object) -> float | None:
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return number
 
 
 @router.post("", response_model=RecommendResponse)
@@ -81,22 +96,15 @@ def recommend_api(data: RecommendInput) -> RecommendResponse:
             objective_target=objective_target,
             n_jobs=n_jobs,
         )
-        precomputed_melting = best_setting.get("__precomputed_melting_wattage")
-        precomputed_refining = best_setting.get("__precomputed_refining_wattage")
-        precomputed_total = best_setting.get("__precomputed_wattage_tmp")
-        if precomputed_melting is not None and precomputed_refining is not None:
-            melting = float(precomputed_melting)
-            refining = float(precomputed_refining)
-            total = float(precomputed_total) if precomputed_total is not None else (melting + refining)
-        else:
-            y = predict(best_setting)
-            required = ["melting_wattage", "refining_wattage"]
-            missing = [t for t in required if t not in y]
-            if missing:
-                raise ValueError(f"Missing targets from model predictions: {missing}")
-            melting = float(y["melting_wattage"])
-            refining = float(y["refining_wattage"])
-            total = melting + refining
+        y = predict(best_setting)
+        required = ["melting_wattage", "refining_wattage"]
+        missing = [t for t in required if t not in y]
+        if missing:
+            raise ValueError(f"Missing targets from model predictions: {missing}")
+        melting = float(y["melting_wattage"])
+        refining = float(y["refining_wattage"])
+        total = melting + refining
+        tot_result1 = _finite_optional(y.get("tot_result1"))
         response_setting = {
             key: value for key, value in best_setting.items() if not key.startswith("__precomputed_")
         }
@@ -108,6 +116,7 @@ def recommend_api(data: RecommendInput) -> RecommendResponse:
             "melting_wattage": melting,
             "refining_wattage": refining,
             "wattage_tmp": total,
+            "tot_result1": tot_result1,
             "objective_target": response_objective,
             "objective_value": best_value,
             "num_candidates": num_trials,

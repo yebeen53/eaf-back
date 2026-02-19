@@ -17,11 +17,17 @@ from app.recommender.schema import SearchSpec
 
 _NO_FIXED_CACHE: dict[str, tuple[dict[str, float], float, int]] = {}
 _NO_FIXED_CACHE_LOCK = threading.Lock()
-_NO_FIXED_CACHE_FILE = Path(__file__).resolve().parents[2] / "models" / "no_fixed_cache.json"
-_PRECOMPUTED_NO_FIXED_FILE = Path(__file__).resolve().parents[2] / "models" / "pareto_best.json"
-_FALLBACK_PRECOMPUTED_NO_FIXED_FILE = (
-    Path(__file__).resolve().parents[3] / "eaf-model" / "pareto_best.json"
+_MODELS_DIR = Path(__file__).resolve().parents[2] / "models"
+_FALLBACK_MODELS_DIR = Path(__file__).resolve().parents[3] / "eaf-model"
+_NO_FIXED_CACHE_FILE = _MODELS_DIR / "no_fixed_cache.json"
+_PRECOMPUTED_TIMESTAMP_PATTERNS = (
+    "pareto_best_timestamp*.json",
+    "pareto_best_[0-9]*.json",
 )
+_PRECOMPUTED_TIMESTAMP_FILENAME = "pareto_best_timestamp.json"
+_PRECOMPUTED_COMBINED_PATTERN = "pareto_best_combined*.json"
+_PRECOMPUTED_COMBINED_FILENAME = "pareto_best_combined.json"
+_PRECOMPUTED_LEGACY_FILENAME = "pareto_best.json"
 
 _PARETO_SUM_OBJECTIVE = "pareto_sum"
 _LEXI_OBJECTIVE = "melting_then_refining"
@@ -49,15 +55,39 @@ def _cache_file_path() -> Path:
     return _NO_FIXED_CACHE_FILE
 
 
+def _collect_precomputed_candidates(base_dir: Path) -> list[Path]:
+    if not base_dir.exists():
+        return []
+    timestamp_files: list[Path] = []
+    seen: set[str] = set()
+    for pattern in _PRECOMPUTED_TIMESTAMP_PATTERNS:
+        for path in sorted((p for p in base_dir.glob(pattern) if p.is_file()), reverse=True):
+            key = str(path)
+            if key in seen:
+                continue
+            seen.add(key)
+            timestamp_files.append(path)
+
+    combined_files = sorted(
+        (path for path in base_dir.glob(_PRECOMPUTED_COMBINED_PATTERN) if path.is_file()),
+        reverse=True,
+    )
+    return timestamp_files + [
+        base_dir / _PRECOMPUTED_TIMESTAMP_FILENAME,
+    ] + combined_files + [
+        base_dir / _PRECOMPUTED_COMBINED_FILENAME,
+        base_dir / _PRECOMPUTED_LEGACY_FILENAME,
+    ]
+
+
 def _precomputed_file_candidates() -> list[Path]:
     configured = os.getenv("PRECOMPUTED_NO_FIXED_PATH", "").strip()
     if configured:
         return [Path(configured)]
 
-    candidates = [
-        _PRECOMPUTED_NO_FIXED_FILE,
-        _FALLBACK_PRECOMPUTED_NO_FIXED_FILE,
-    ]
+    candidates = _collect_precomputed_candidates(_MODELS_DIR) + _collect_precomputed_candidates(
+        _FALLBACK_MODELS_DIR
+    )
     deduped: list[Path] = []
     seen: set[str] = set()
     for path in candidates:
@@ -71,61 +101,63 @@ def _precomputed_file_candidates() -> list[Path]:
 
 def _load_precomputed_no_fixed(
     feature_names: list[str],
+    required_keys: set[str] | None = None,
 ) -> tuple[dict[str, float], int, dict[str, float]] | None:
-    raw = None
+    required = set(required_keys or [])
     for path in _precomputed_file_candidates():
         if not path.exists():
             continue
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-            break
         except Exception:
             continue
-    if raw is None:
-        return None
 
-    source = raw
-    if isinstance(raw, dict):
-        for key in ("recommended_setting", "best_setting", "setting", "params"):
-            nested = raw.get(key)
-            if isinstance(nested, dict):
-                source = nested
-                break
-    if not isinstance(source, dict):
-        return None
-
-    allowed = set(feature_names) | set(get_controllable_features())
-    setting: dict[str, float] = {}
-    for key, value in source.items():
-        if key not in allowed:
+        source = raw
+        if isinstance(raw, dict):
+            for key in ("recommended_setting", "best_setting", "setting", "params"):
+                nested = raw.get(key)
+                if isinstance(nested, dict):
+                    source = nested
+                    break
+        if not isinstance(source, dict):
             continue
-        try:
-            setting[str(key)] = float(value)
-        except (TypeError, ValueError):
-            continue
-    if not setting:
-        return None
 
-    trials = 0
-    metrics: dict[str, float] = {}
-    if isinstance(raw, dict):
-        try:
-            trials = int(raw.get("num_trials", raw.get("trials", 0)))
-        except (TypeError, ValueError):
-            trials = 0
-        for out_key, src_key in (
-            ("melting_wattage", "pred_melting"),
-            ("refining_wattage", "pred_refining"),
-            ("wattage_tmp", "sum_pred"),
-        ):
-            value = raw.get(src_key)
-            if value is None:
+        allowed = set(feature_names) | set(get_controllable_features())
+        setting: dict[str, float] = {}
+        for key, value in source.items():
+            if key not in allowed:
                 continue
             try:
-                metrics[out_key] = float(value)
+                setting[str(key)] = float(value)
             except (TypeError, ValueError):
                 continue
-    return setting, max(0, trials), metrics
+        if not setting:
+            continue
+        if required and any(name not in setting for name in required):
+            continue
+
+        trials = 0
+        metrics: dict[str, float] = {}
+        if isinstance(raw, dict):
+            try:
+                trials = int(raw.get("num_trials", raw.get("trials", 0)))
+            except (TypeError, ValueError):
+                trials = 0
+            for out_key, src_key in (
+                ("melting_wattage", "pred_melting"),
+                ("refining_wattage", "pred_refining"),
+                ("wattage_tmp", "sum_pred"),
+            ):
+                value = raw.get(src_key)
+                if value is None:
+                    continue
+                try:
+                    metrics[out_key] = float(value)
+                except (TypeError, ValueError):
+                    continue
+        return setting, max(0, trials), metrics
+
+    return None
 
 
 def _load_persistent_cache(cache_key: str) -> tuple[dict[str, float], float, int] | None:
@@ -332,7 +364,8 @@ def _build_precomputed_candidate(
     ordered_items: list[tuple[str, SearchSpec]],
     feature_names: list[str],
 ) -> tuple[dict[str, float], int, dict[str, float]] | None:
-    precomputed = _load_precomputed_no_fixed(feature_names)
+    required_keys = {name for name, _ in ordered_items}
+    precomputed = _load_precomputed_no_fixed(feature_names, required_keys=required_keys)
     if precomputed is None:
         return None
     precomputed_setting, precomputed_trials, metrics = precomputed
@@ -344,7 +377,7 @@ def _build_precomputed_candidate(
             return None
         raw_value = float(raw)
         # Use the published precomputed optimum coordinates as-is.
-        # No range/step snapping here: "no-fixed" must return pareto_best consistently.
+        # No range/step snapping here: "no-fixed" must return the precomputed optimum consistently.
         candidate[name] = raw_value
 
     candidate = apply_scrap_defaults(feature_names, candidate)
@@ -363,13 +396,13 @@ def _objective_from_precomputed_or_predict(
     objective_mode: str,
     objective_target: str,
 ) -> float:
-    if metrics:
-        try:
+    try:
+        pred = predict(setting)
+        return _objective_value_from_prediction(pred, objective_mode, objective_target)
+    except Exception:
+        if metrics:
             return _objective_value_from_prediction(metrics, objective_mode, objective_target)
-        except Exception:
-            pass
-    pred = predict(setting)
-    return _objective_value_from_prediction(pred, objective_mode, objective_target)
+        raise
 
 
 def _global_search_no_fixed(
@@ -528,10 +561,22 @@ def optimize(
 
     precomputed_candidate = _build_precomputed_candidate(base_input, ordered_items, feature_names)
 
-    # Rule 1: when nothing is fixed, always return pareto_best.json.
+    # Rule 1: when nothing is fixed, always return the precomputed no-fixed optimum.
     if not has_fixed:
         if precomputed_candidate is None:
-            raise ValueError("No-fixed optimization requires a valid pareto_best.json.")
+            reference = _load_no_fixed_reference(objective_target, search_space)
+            if reference is not None:
+                reference_setting, reference_value, reference_trials = reference
+                restored_setting = apply_scrap_defaults(feature_names, dict(reference_setting))
+                if not math.isfinite(float(reference_value)):
+                    restored_pred = predict(restored_setting)
+                    reference_value = _objective_value_from_prediction(
+                        restored_pred,
+                        objective_mode,
+                        objective_target,
+                    )
+                return restored_setting, float(reference_value), int(reference_trials)
+            raise ValueError("No-fixed optimization requires a valid precomputed no-fixed JSON file.")
         best_setting, precomputed_trials, precomputed_metrics = precomputed_candidate
         best_value = _objective_from_precomputed_or_predict(
             best_setting,
@@ -554,7 +599,7 @@ def optimize(
             )
         return best_setting, float(best_value), int(precomputed_trials)
 
-    # Rule 2: when fixed params match pareto_best.json values, return pareto_best.json.
+    # Rule 2: when fixed params match precomputed optimum values, preserve that optimum.
     if precomputed_candidate is not None:
         reference_setting, reference_trials, reference_metrics = precomputed_candidate
         if _fixed_params_match_reference(base_input, reference_setting, ordered_items):
@@ -567,7 +612,7 @@ def optimize(
             )
             return preserved_setting, float(preserved_value), int(reference_trials)
 
-    if has_fixed and _is_enabled("PRESERVE_NO_FIXED_POINT_WHEN_MATCHED", "1"):
+    if has_fixed and _is_enabled("PRESERVE_NO_FIXED_POINT_WHEN_MATCHED", "0"):
         reference = _load_no_fixed_reference(objective_target, search_space)
         if reference is None and precomputed_candidate is not None:
             reference_setting, reference_trials, _ = precomputed_candidate
