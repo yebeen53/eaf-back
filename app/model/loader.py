@@ -18,8 +18,14 @@ MODEL_FILES = {
         or os.getenv("MODEL_WATTAGE_TMP_PATH")
         or str(MODELS_DIR / "xgb_gmm_wattage_tmp.pkl")
     ),
+    "tot_result1": (
+        os.getenv("MODEL_TOT_RESULT1_PATH")
+        or os.getenv("MODEL_TOT_RESULT_PATH")
+        or str(MODELS_DIR / "xgb_gmm_tot_result1.pkl")
+    ),
 }
 DEFAULT_TARGETS = ["melting_wattage", "refining_wattage"]
+OPTIONAL_TARGETS = ["tot_result1"]
 DERIVED_TARGETS = {"wattage_tmp"}
 DEFAULT_CONTROLLABLE_FEATURES = [
     "oxygen_len_p8",
@@ -32,6 +38,11 @@ DEFAULT_CONTROLLABLE_FEATURES = [
     "coal_stain_p5",
     "coal_gsk_p5",
     "Briquette_HP1",
+    "Weight_Sum",
+]
+DEFAULT_CONTROLLABLE_FILES = [
+    MODELS_DIR / "controllable_features.json",
+    MODELS_DIR / "control_vars_stats.json",
 ]
 
 def _extract_targets(obj):
@@ -71,6 +82,17 @@ def _merge_features(feature_lists: list[list[str] | None]) -> list[str]:
                 seen.add(f)
                 merged.append(f)
     return merged
+
+
+def _resolve_default_targets() -> list[str]:
+    targets = list(DEFAULT_TARGETS)
+    for target in OPTIONAL_TARGETS:
+        path = MODEL_FILES.get(target)
+        if not path:
+            continue
+        if Path(path).exists():
+            targets.append(target)
+    return targets
 
 
 def _parse_controllable_features(raw: object) -> list[str]:
@@ -113,7 +135,7 @@ def _get_bundle():
     if env_targets:
         targets = [t.strip() for t in env_targets.split(",") if t.strip()]
     else:
-        targets = list(DEFAULT_TARGETS)
+        targets = _resolve_default_targets()
     targets = [t for t in targets if t not in DERIVED_TARGETS]
     models = {}
     features_map = {}
@@ -197,17 +219,27 @@ def get_features_map():
 def get_controllable_features() -> list[str]:
     configured = os.getenv("CONTROLLABLE_FEATURES_PATH")
     if configured:
-        path = Path(configured)
+        candidate_paths = [Path(configured)]
     else:
-        path = MODELS_DIR / "controllable_features.json"
+        candidate_paths = list(DEFAULT_CONTROLLABLE_FILES)
 
-    if path.exists():
+    merged: list[str] = []
+    seen: set[str] = set()
+    for path in candidate_paths:
+        if not path.exists():
+            continue
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
             parsed = _parse_controllable_features(raw)
-            if parsed:
-                return parsed
+            for name in parsed:
+                if name in seen:
+                    continue
+                seen.add(name)
+                merged.append(name)
         except Exception:
-            pass
+            continue
+
+    if merged:
+        return merged
 
     return list(DEFAULT_CONTROLLABLE_FEATURES)

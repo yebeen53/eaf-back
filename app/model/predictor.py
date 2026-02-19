@@ -146,7 +146,10 @@ def predict(features: dict) -> dict[str, float]:
             f"expected melting_wattage/refining_wattage, got {targets}"
         )
 
-    required_features = _union_features([features_map.get(t) for t in base_targets]) or all_features
+    extra_targets = [t for t in targets if t not in ("melting_wattage", "refining_wattage", "wattage_tmp")]
+    predict_targets = base_targets + extra_targets
+
+    required_features = _union_features([features_map.get(t) for t in predict_targets]) or all_features
     missing = _missing_features(required_features, features)
     if missing:
         raise ValueError(f"Missing features: {missing}")
@@ -154,7 +157,7 @@ def predict(features: dict) -> dict[str, float]:
     features = apply_scrap_defaults(all_features, features)
 
     y: dict[str, float] = {}
-    for t in base_targets:
+    for t in predict_targets:
         if t not in models:
             raise RuntimeError(f"Missing model file for target: {t}")
         target_features = features_map.get(t) or all_features

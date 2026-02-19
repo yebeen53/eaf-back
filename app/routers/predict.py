@@ -1,3 +1,4 @@
+import math
 from typing import Dict, List
 
 from fastapi import APIRouter, HTTPException
@@ -22,15 +23,29 @@ class PredictResponse(BaseModel):
     melting_wattage: float
     refining_wattage: float
     wattage_tmp: float
+    tot_result1: float | None = None
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
                 "melting_wattage": 1000.0,
                 "refining_wattage": 500.0,
                 "wattage_tmp": 1500.0,
+                "tot_result1": 110.6,
             }
         }
     )
+
+
+def _finite_optional(value: object) -> float | None:
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return number
 
 
 @router.get("/features", response_model=FeaturesResponse)
@@ -64,6 +79,7 @@ def predict_api(data: PredictInput) -> PredictResponse:
             "melting_wattage": y["melting_wattage"],
             "refining_wattage": y["refining_wattage"],
             "wattage_tmp": total,
+            "tot_result1": _finite_optional(y.get("tot_result1")),
         }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
